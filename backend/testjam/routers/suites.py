@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from testjam.auth.dependencies import (
     AuthContext,
@@ -86,7 +86,11 @@ def list_suites(
             q = q.filter(TestSuite.parent_suite_id.is_(None))
     if name is not None:
         q = q.filter(TestSuite.name == name)
-    rows = q.order_by(TestSuite.order, TestSuite.id).all()
+    rows = q.options(
+        selectinload(TestSuite.children),
+        selectinload(TestSuite.cases),
+        selectinload(TestSuite.steps),
+    ).order_by(TestSuite.order, TestSuite.id).all()
     return [_suite_out(s) for s in rows]
 
 

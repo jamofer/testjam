@@ -1,3 +1,49 @@
+from sqlalchemy import event
+
+from testjam.models.testcase import SuiteStep, TestCase, TestSuite
+from tests.conftest import TestingSession, engine
+
+
+def test_list_suites_batches_relationship_queries(auth_client, project_id):
+    def add_tree(label):
+        with TestingSession.begin() as db:
+            parent = TestSuite(project_id=project_id, name=label)
+            child = TestSuite(project_id=project_id, name=f"{label} child", parent=parent)
+            case = TestCase(name=f"{label} case", suite=parent)
+            step = SuiteStep(action=f"{label} setup", step_type="setup", order=1, suite=parent)
+            db.add_all([parent, child, case, step])
+            db.flush()
+            return parent.id, child.id, case.id, step.id
+
+    def list_with_query_count():
+        selects = 0
+
+        def count_select(conn, cursor, statement, parameters, context, executemany):
+            nonlocal selects
+            if statement.lstrip().upper().startswith("SELECT"):
+                selects += 1
+
+        event.listen(engine, "before_cursor_execute", count_select)
+        try:
+            response = auth_client.get(f"/api/v1/projects/{project_id}/suites", params={"all": True})
+        finally:
+            event.remove(engine, "before_cursor_execute", count_select)
+        assert response.status_code == 200
+        return {suite["id"]: suite for suite in response.json()}, selects
+
+    parent_id, child_id, case_id, step_id = add_tree("First")
+    small, small_count = list_with_query_count()
+    for index in range(8):
+        add_tree(f"Extra {index}")
+    large, large_count = list_with_query_count()
+
+    assert len(large) == len(small) + 16
+    assert large[parent_id]["child_suite_ids"] == [child_id]
+    assert large[parent_id]["test_case_ids"] == [case_id]
+    assert [step["id"] for step in large[parent_id]["steps"]] == [step_id]
+    assert large_count == small_count, (small_count, large_count)
+
+
 def test_get_suite(auth_client, project_id, suite_id):
     resp = auth_client.get(f"/api/v1/suites/{suite_id}")
 
